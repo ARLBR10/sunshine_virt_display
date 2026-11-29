@@ -129,19 +129,7 @@ def connect(
         print(f"  ✓ Pixel clock within limits")
         print(f"  ✓ Using custom resolution: {width}x{height} @ {refresh_rate}Hz")
 
-    edid_data = create_edid(
-        width=width,
-        height=height,
-        refresh_rate=refresh_rate,
-        enable_hdr=True,
-        display_name="Virtual Display",
-    )
-
-    edid_file = SCRIPT_DIR / "custom_edid.bin"
-    _ = edid_file.write_bytes(edid_data)
-    print(f"  ✓ Created EDID file: {edid_file}")
     print(f"  ✓ Final resolution: {width}x{height} @ {refresh_rate}Hz")
-    print(f"  ✓ EDID size: {len(edid_data)} bytes")
 
     # Step 2: Find DRM devices and list connected displays
     print("\nStep 2: Scanning displays...")
@@ -192,6 +180,7 @@ def connect(
 
     backend_name = _select_safe_backend()
     backend = _SAFE_BACKENDS[backend_name] if backend_name else None
+    switch_with_kwin = disable_physical_monitors and backend_name == "kwin"
     restore_specs: dict[str, dict[str, object]] = {}
     previous_displays = connected_displays if disable_physical_monitors else []
     hide_outputs: list[str] = []
@@ -210,10 +199,19 @@ def connect(
 
     # Step 4: Override EDID.
     print(f"\nStep 4: Overriding EDID for {empty_port}...")
+    edid_file = SCRIPT_DIR / "custom_edid.bin"
+    _ = edid_file.write_bytes(create_edid(
+        width=width,
+        height=height,
+        refresh_rate=refresh_rate,
+        enable_hdr=True,
+        display_name="Virtual Display",
+        include_fallback_mode=switch_with_kwin,
+    ))
     edid_override_path = slot_device / empty_port / "edid_override"
     # Save cleanup and restore state before changing any outputs.
     kwin_pid = kwin.find_kwin_pid() if backend_name == "kwin" else None
-    _write_state_file(state_file, [
+    state_lines = [
         card_name,
         empty_port,
         ",".join(previous_displays),
@@ -221,7 +219,8 @@ def connect(
         json.dumps(restore_specs),
         backend_name or "",
         "" if kwin_pid is None else str(kwin_pid),
-    ])
+    ]
+    _write_state_file(state_file, state_lines)
 
     result = run_command(f"cat {shlex.quote(str(edid_file))} > {shlex.quote(str(edid_override_path))}")
     if result.returncode != 0:
@@ -261,17 +260,16 @@ def connect(
         _ = disconnect()
         return False
 
-    # The sysfs write doesn't emit a hotplug uevent; without one KWin never
-    # sees the new output and Step 7 times out.
-    _ = notify_hotplug(card_name)
+    # The monitor-switching path needs the compositor to re-probe before
+    # changing its layout. Keep the fork's original startup order for the
+    # additional-display path: let the kernel's connector change settle first.
+    if disable_physical_monitors:
+        _ = notify_hotplug(card_name)
     print(f"  ✓ Virtual connector detected by DRM on {empty_port}")
 
-    # Step 7: Wait for compositor to assign CRTC naturally, then fall back to forcing.
-    # Do not force with direct DRM under Hyprland/KWin; that is the path that can
-    # leave physical monitors stuck at 0x0 after disconnect.
     print(f"\nStep 7: Waiting for output to be ready...")
     applied_mode = f"{width}x{height}@{refresh_rate}Hz"
-    if backend_name == "kwin":
+    if switch_with_kwin:
         applied_mode = kwin.enable_virtual_output(empty_port, width, height, refresh_rate, hide_outputs)
         if applied_mode is None:
             print("  ✗ KWin could not enable the virtual display")
@@ -283,15 +281,19 @@ def connect(
 
     if ready:
         print(f"  ✓ Output ready ({mode})")
-    elif backend is not None:
+    elif disable_physical_monitors and backend is not None:
         print("  ✗ Timed out waiting for the compositor to enable the virtual output")
         _ = disconnect()
         return False
     else:
-        print(f"  ⚠ Compositor did not assign CRTC — forcing assignment...")
-        _ = force_crtc_assignment(card_name, empty_port)
+        print("  ⚠ Compositor did not assign CRTC — trying an unused CRTC...")
+        if backend is not None:
+            # The compositor may never have managed this CRTC, so release
+            # it explicitly on disconnect, even after a daemon restart.
+            _write_state_file(state_file, [*state_lines, "forced-crtc"])
+        forced = force_crtc_assignment(card_name, empty_port)
         ready, mode = wait_for_output_ready(card_name, empty_port, timeout=5.0)
-        if ready:
+        if forced and ready:
             print(f"  ✓ Output ready ({mode})")
         else:
             print("  ✗ Could not enable the virtual output with a free CRTC")
@@ -512,7 +514,8 @@ def disconnect() -> bool:
             print("\n✗ Not all displays restored — state file preserved so disconnect can be retried")
             return False
 
-    if backend is None:
+    forced_crtc = len(state_data) > 7 and state_data[7] == "forced-crtc"
+    if backend is None or forced_crtc:
         _ = release_crtc(card_name, virtual_port)
 
     print(f"\nStep 4: Turning off virtual display ({virtual_port})...")

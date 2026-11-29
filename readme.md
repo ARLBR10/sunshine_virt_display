@@ -124,7 +124,7 @@ The restore state is built from `hyprctl -j monitors`, preserving the live mode,
 
 With `--disable-physical-monitors` on KDE Plasma (Wayland), the daemon does the same through `kscreen-doctor`: physical outputs are disabled via KWin while the virtual display is active and re-enabled with their saved mode, position, scale, rotation and primary/priority on disconnect. `kscreen-doctor` ships with Plasma (`libkscreen`); if it is missing, the daemon falls back to direct DRM CRTC handling.
 
-The daemon explicitly enables the virtual output even if KDE saved it as disabled. With physical monitors set to turn off, KDE enables the virtual output and disables the physical ones in a single display change. If KDE rejects the requested mode, the daemon tries 1920×1080 at 60 Hz.
+With physical monitors set to turn off, the daemon explicitly asks KDE to enable the virtual output and disable the physical ones in a single display change. If KDE rejects the requested mode, the daemon tries 1920×1080 at 60 Hz. When physical monitors stay on, the daemon waits for the virtual output to become active and then tries an unused CRTC if needed, without reconfiguring physical outputs.
 
 Outputs that you disabled in KDE stay disabled. For example, with the internal panel turned off in an "external monitor only" profile, the daemon uses the external monitor and leaves the panel off.
 
@@ -184,7 +184,7 @@ The dev service uses `Restart=no` so crashes surface immediately rather than bei
    - On Hyprland and KDE Plasma, uses compositor-safe monitor commands (`hyprctl` / `kscreen-doctor`) instead of direct DRM CRTC stealing
 6. Enables the virtual display
 7. Waits for the compositor to assign a CRTC, or tries an unused one if it doesn't
-   - On Hyprland and KDE Plasma, it refuses to force a direct DRM CRTC assignment and aborts instead
+   - With `--disable-physical-monitors` on Hyprland and KDE Plasma, it uses the compositor instead of forcing a direct DRM CRTC assignment
 
 ### On Disconnect
 

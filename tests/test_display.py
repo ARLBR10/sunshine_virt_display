@@ -381,23 +381,42 @@ class TestConnect:
         lines = (tmp_path / "virt_display.state").read_text().split("\n")
         assert lines[5] == "kwin"
 
-    def test_kwin_connect_maps_touch_to_virtual_output(self, tmp_path):
+    @pytest.mark.parametrize("needs_free_crtc", [False, True])
+    def test_kwin_additional_display_uses_original_startup_path(self, tmp_path, needs_free_crtc):
+        ready = [(True, "2532x1170")]
+        if needs_free_crtc:
+            ready.insert(0, (False, ""))
         with patch("src.display.SCRIPT_DIR", tmp_path), \
              patch("src.display.kwin.available", return_value=True), \
-             patch("src.display.kwin.monitor_specs", return_value={"HDMI-A-1": {"output": "HDMI-A-1"}}), \
-             patch("src.display.kwin.enable_virtual_output", return_value="2868x1320@120Hz") as enable, \
+             patch("src.display.kwin.monitor_specs") as specs, \
+             patch("src.display.kwin.enable_virtual_output") as enable, \
              patch("src.display.kwin.start_input_mapping") as start_map, \
+             patch("src.display.notify_hotplug", return_value=True) as hotplug, \
              patch("src.display.get_pixel_clock_info", return_value=(100.0, 655.35, False)), \
              patch("src.display.get_drm_devices", return_value=[Path("/sys/kernel/debug/dri/0000:03:00.0")]), \
              patch("src.display.get_card_name_from_device", return_value="card1"), \
              patch("src.display.get_connected_displays", return_value=["HDMI-A-1"]), \
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
-             patch("src.display.run_command", return_value=_ok_run()), \
-             patch("src.display.wait_for_output_ready", return_value=(True, "2868x1320")), \
-             patch("src.display.create_edid", return_value=b"\x00" * 256):
-            assert connect(2868, 1320, 120) is True
-        enable.assert_called_once_with("DP-1", 2868, 1320, 120, [])
+             patch("src.display.run_command", return_value=_ok_run()) as run, \
+             patch("src.display.wait_for_output_ready", side_effect=ready), \
+             patch("src.display.force_crtc_assignment", return_value=True) as force, \
+             patch("src.display.release_crtc") as release, \
+             patch("src.display.create_edid", return_value=b"\x00" * 256) as create_edid:
+            assert connect(2532, 1170, 60) is True
+            hotplug.assert_not_called()
+            assert disconnect() is True
+        specs.assert_not_called()
+        enable.assert_not_called()
+        assert create_edid.call_args.kwargs["include_fallback_mode"] is False
+        assert not any("HDMI-A-1/status" in call.args[0] for call in run.call_args_list)
         start_map.assert_called_once_with("DP-1")
+        if needs_free_crtc:
+            force.assert_called_once_with("card1", "DP-1")
+            release.assert_called_once_with("card1", "DP-1")
+        else:
+            force.assert_not_called()
+            release.assert_not_called()
+        hotplug.assert_called_once_with("card1")
 
     def test_kwin_disabled_connected_output_does_not_abort(self, tmp_path):
         specs = {
@@ -512,9 +531,7 @@ class TestConnect:
             assert connect(1920, 1080, 60) is True
         restart_kb.assert_not_called()
 
-    def test_hotplug_sent_after_enabling_virtual_output(self, tmp_path):
-        # Regression: sysfs status writes emit no uevent, so KWin never saw the
-        # virtual output and Step 7 timed out.
+    def test_hotplug_sent_before_kwin_switches_outputs(self, tmp_path):
         order: list[str] = []
         def run(cmd):
             if "echo on" in cmd:
@@ -523,7 +540,12 @@ class TestConnect:
         def ready(*a, **k):
             order.append("wait")
             return (True, "1920x1080")
+        def enable(*a):
+            order.append("switch")
+            return "1920x1080@60Hz"
         with patch("src.display.SCRIPT_DIR", tmp_path), \
+             patch("src.display.kwin.available", return_value=True), \
+             patch("src.display.kwin.enable_virtual_output", side_effect=enable), \
              patch("src.display.notify_hotplug", side_effect=lambda c: order.append(f"hotplug:{c}")), \
              patch("src.display.get_pixel_clock_info", return_value=(100.0, 655.35, False)), \
              patch("src.display.get_drm_devices", return_value=[Path("/sys/kernel/debug/dri/0000:03:00.0")]), \
@@ -533,8 +555,8 @@ class TestConnect:
              patch("src.display.run_command", side_effect=run), \
              patch("src.display.wait_for_output_ready", side_effect=ready), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
-            assert connect(1920, 1080, 60) is True
-        assert order.index("on") < order.index("hotplug:card1") < order.index("wait")
+            assert connect(1920, 1080, 60, disable_physical_monitors=True) is True
+        assert order == ["on", "hotplug:card1", "switch", "wait"]
 
 
 class TestDisconnect:
