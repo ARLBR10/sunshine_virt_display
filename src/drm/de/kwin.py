@@ -294,6 +294,55 @@ def disable_outputs(outputs: list[str]) -> bool:
     return bool(result and result.returncode == 0)
 
 
+def enable_virtual_output(
+    port: str, width: int, height: int, refresh: int, hide_outputs: list[str],
+) -> str | None:
+    """Enable the virtual output and optionally hide physical outputs in one KWin commit."""
+    deadline = time.monotonic() + 5.0
+    while True:
+        output = next((out for out in _outputs() or []
+                       if out.get("name") == port and out.get("connected") and out.get("modes")), None)
+        if output is not None:
+            break
+        if time.monotonic() >= deadline:
+            print(f"  Error: KWin did not report a connected output with modes for {port}")
+            return None
+        time.sleep(0.2)
+
+    tried_modes = set()
+    for mode_width, mode_height, mode_refresh in [(width, height, refresh), (1920, 1080, 60)]:
+        matching = [
+            mode for mode in output["modes"]
+            if (mode.get("size") or {}).get("width") == mode_width
+            and (mode.get("size") or {}).get("height") == mode_height
+        ]
+        if not matching:
+            continue
+        mode = min(matching, key=lambda m: abs(float(m.get("refreshRate", 0)) - mode_refresh))
+        mode_id = str(mode["id"])
+        if mode_id in tried_modes:
+            continue
+        tried_modes.add(mode_id)
+
+        # A saved fractional scale may not be valid for the client's dimensions.
+        args = [f"output.{port}.enable", f"output.{port}.mode.{mode_id}", f"output.{port}.scale.1"]
+        if hide_outputs:
+            args.extend([f"output.{port}.position.0,0", f"output.{port}.priority.1"])
+            args.extend(f"output.{name}.disable" for name in hide_outputs)
+        result = kscreen_doctor(args)
+        if result is not None and result.returncode == 0:
+            outputs = _outputs() or []
+            enabled = {out.get("name"): out for out in outputs if out.get("enabled") and out.get("connected")}
+            if (port in enabled and str(enabled[port].get("currentModeId")) == mode_id
+                    and not any(name in enabled for name in hide_outputs)):
+                return f"{mode_width}x{mode_height}@{round(float(mode['refreshRate']))}Hz"
+
+        detail = (result.stderr or result.stdout).strip() if result is not None else ""
+        print(f"  KWin could not apply {mode_width}x{mode_height}@{mode_refresh}Hz on {port}"
+              + (f": {detail}" if detail else ""))
+    return None
+
+
 def _resolve_mode(spec: dict[str, object], outputs: list[dict[str, Any]]) -> str | None:
     """Map a saved WxH@refresh to the output's *current* KWin mode id."""
     if "width" not in spec:
@@ -315,7 +364,7 @@ def _resolve_mode(spec: dict[str, object], outputs: list[dict[str, Any]]) -> str
     return f"{w}x{h}@{round(refresh)}"
 
 
-def restore_outputs(specs: dict[str, dict[str, object]]) -> bool:
+def restore_outputs(specs: dict[str, dict[str, object]], *, virtual_port: str | None = None) -> bool:
     """Re-enable physical outputs through KWin with their saved configuration."""
     enabled_specs = {name: spec for name, spec in specs.items() if spec.get("enabled", True)}
     if not enabled_specs:
@@ -334,10 +383,26 @@ def restore_outputs(specs: dict[str, dict[str, object]]) -> bool:
             args.append(f"output.{o}.rotation.{spec['rotation']}")
         if "priority" in spec:
             args.append(f"output.{o}.priority.{spec['priority']}")
+    # If we're switching back to a disabled physical output, free the
+    # virtual output's CRTC in the same modeset. Require a connected
+    # replacement before asking KWin to disable the virtual output.
+    switch_back = (
+        virtual_port is not None
+        and any(o.get("name") == virtual_port and o.get("enabled") for o in outputs)
+        and any(o.get("name") in enabled_specs and o.get("connected") and not o.get("enabled")
+                for o in outputs)
+    )
+    if switch_back:
+        args.append(f"output.{virtual_port}.disable")
     result = kscreen_doctor(args)
-    if result and result.returncode != 0:
-        print(f"    kscreen-doctor: {result.stderr.strip()}")
-    return bool(result and result.returncode == 0)
+    if result is None or result.returncode != 0:
+        if result is not None:
+            print(f"    kscreen-doctor: {result.stderr.strip()}")
+        return False
+    if switch_back:
+        enabled = {o.get("name") for o in _outputs() or [] if o.get("connected") and o.get("enabled")}
+        return enabled_specs.keys() <= enabled and virtual_port not in enabled
+    return True
 
 
 # ---------------------------------------------------------------------------

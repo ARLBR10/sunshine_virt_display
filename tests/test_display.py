@@ -26,7 +26,7 @@ def _default_to_legacy_drm_path():
          patch("src.display.notify_hotplug", return_value=True), \
          patch("src.display.kwin.start_input_mapping"), \
          patch("src.display.kwin.stop_input_mapping"), \
-         patch("src.display.kwin.disable_outputs", return_value=True), \
+         patch("src.display.kwin.enable_virtual_output", return_value="1920x1080@60Hz"), \
          patch("src.display.kwin.restart_virtual_keyboard_later"), \
          patch("src.display._output_connected",
                side_effect=lambda card, port: f"{card}-{port}" != virtual_connector()):
@@ -63,7 +63,6 @@ class TestConnect:
             "src.display.release_crtc": True,
             "src.display.force_crtc_assignment": True,
             "src.display.wait_for_output_ready": (True, "1920x1080"),
-            "src.display.clear_kwin_output_config": None,
             "src.display.create_edid": b"\x00" * 256,
             "src.display.find_best_vic_resolution": None,
         }
@@ -79,7 +78,6 @@ class TestConnect:
              patch("src.display.release_crtc", return_value=True), \
              patch("src.display.force_crtc_assignment", return_value=True), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1920x1080")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1920, 1080, 60)
         assert result is True
@@ -114,7 +112,6 @@ class TestConnect:
              patch("src.display.release_crtc", return_value=True), \
              patch("src.display.force_crtc_assignment", return_value=True), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1920x1080")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1920, 1080, 60, device="card1")
         assert result is True
@@ -162,7 +159,6 @@ class TestConnect:
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
              patch("src.display.run_command", side_effect=run_side), \
              patch("src.display.release_crtc", return_value=True), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1920, 1080, 60)
         assert result is False
@@ -180,7 +176,6 @@ class TestConnect:
              patch("src.display.release_crtc", return_value=True), \
              patch("src.display.force_crtc_assignment", return_value=True), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1920x1080")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1920, 1080, 120)
         assert result is True
@@ -199,7 +194,6 @@ class TestConnect:
              patch("src.display.release_crtc", return_value=True), \
              patch("src.display.force_crtc_assignment", return_value=True), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1920x1080")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1920, 1080, 120)
         assert result is True
@@ -218,7 +212,6 @@ class TestConnect:
              patch("src.display.release_crtc", mock_release), \
              patch("src.display.force_crtc_assignment", return_value=True), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1920x1080")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             connect(1920, 1080, 60, disable_physical_monitors=True)
         mock_release.assert_called_with("card1", "HDMI-1")
@@ -235,7 +228,6 @@ class TestConnect:
              patch("src.display.release_crtc", return_value=True), \
              patch("src.display.force_crtc_assignment", return_value=True) as mock_force, \
              patch("src.display.wait_for_output_ready", side_effect=ready_seq), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1920, 1080, 60)
         assert result is True
@@ -252,7 +244,6 @@ class TestConnect:
              patch("src.display.release_crtc", return_value=True), \
              patch("src.display.force_crtc_assignment", return_value=True), \
              patch("src.display.wait_for_output_ready", return_value=(False, "")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1920, 1080, 60)
         assert result is False
@@ -279,7 +270,6 @@ class TestConnect:
              patch("src.display.release_crtc", return_value=True), \
              patch("src.display.force_crtc_assignment", return_value=True), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1920x1080")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1920, 1080, 60)
         assert result is True
@@ -295,7 +285,6 @@ class TestConnect:
              patch("src.display.release_crtc", return_value=True) as release, \
              patch("src.display.force_crtc_assignment", return_value=True), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1920x1080")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             assert connect(1920, 1080, 60) is True
             assert disconnect() is True
@@ -331,7 +320,6 @@ class TestConnect:
              patch("src.display.release_crtc", mock_release), \
              patch("src.display.force_crtc_assignment", mock_force), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1280x800")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1280, 800, 60, disable_physical_monitors=True)
 
@@ -354,7 +342,6 @@ class TestConnect:
              patch("src.display.get_connected_displays", return_value=["DP-1"]), \
              patch("src.display.find_empty_slot", return_value=("DP-3", tmp_path)), \
              patch("src.display.run_command", mock_run), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(1280, 800, 60, disable_physical_monitors=True)
 
@@ -372,7 +359,7 @@ class TestConnect:
         with patch("src.display.SCRIPT_DIR", tmp_path), \
              patch("src.display.kwin.available", return_value=True), \
              patch("src.display.kwin.monitor_specs", return_value=restore_specs), \
-             patch("src.display.kwin.disable_outputs", return_value=True) as mock_disable, \
+             patch("src.display.kwin.enable_virtual_output", return_value="854x480@60Hz") as enable, \
              patch("src.display.get_pixel_clock_info", return_value=(100.0, 655.35, False)), \
              patch("src.display.get_drm_devices", return_value=[Path("/sys/kernel/debug/dri/0000:01:00.0")]), \
              patch("src.display.get_card_name_from_device", return_value="card1"), \
@@ -382,14 +369,13 @@ class TestConnect:
              patch("src.display.release_crtc", mock_release), \
              patch("src.display.force_crtc_assignment", mock_force), \
              patch("src.display.wait_for_output_ready", return_value=(True, "854x480")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             result = connect(854, 480, 60, disable_physical_monitors=True)
 
         assert result is True
         mock_release.assert_not_called()
         mock_force.assert_not_called()
-        mock_disable.assert_called_once_with(["HDMI-A-2"])
+        enable.assert_called_once_with("DP-1", 854, 480, 60, ["HDMI-A-2"])
         cmds = [c[0][0] for c in mock_run.call_args_list]
         assert not any("card1-HDMI-A-2/status" in c for c in cmds)
         lines = (tmp_path / "virt_display.state").read_text().split("\n")
@@ -399,7 +385,7 @@ class TestConnect:
         with patch("src.display.SCRIPT_DIR", tmp_path), \
              patch("src.display.kwin.available", return_value=True), \
              patch("src.display.kwin.monitor_specs", return_value={"HDMI-A-1": {"output": "HDMI-A-1"}}), \
-             patch("src.display.kwin.disable_outputs", return_value=True), \
+             patch("src.display.kwin.enable_virtual_output", return_value="2868x1320@120Hz") as enable, \
              patch("src.display.kwin.start_input_mapping") as start_map, \
              patch("src.display.get_pixel_clock_info", return_value=(100.0, 655.35, False)), \
              patch("src.display.get_drm_devices", return_value=[Path("/sys/kernel/debug/dri/0000:03:00.0")]), \
@@ -408,9 +394,9 @@ class TestConnect:
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
              patch("src.display.run_command", return_value=_ok_run()), \
              patch("src.display.wait_for_output_ready", return_value=(True, "2868x1320")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             assert connect(2868, 1320, 120) is True
+        enable.assert_called_once_with("DP-1", 2868, 1320, 120, [])
         start_map.assert_called_once_with("DP-1")
 
     def test_kwin_disabled_connected_output_does_not_abort(self, tmp_path):
@@ -421,7 +407,7 @@ class TestConnect:
         with patch("src.display.SCRIPT_DIR", tmp_path), \
              patch("src.display.kwin.available", return_value=True), \
              patch("src.display.kwin.monitor_specs", return_value=specs), \
-             patch("src.display.kwin.disable_outputs", return_value=True) as disable, \
+             patch("src.display.kwin.enable_virtual_output", return_value="2868x1320@120Hz") as enable, \
              patch("src.display.get_pixel_clock_info", return_value=(100.0, 655.35, False)), \
              patch("src.display.get_drm_devices", return_value=[Path("/sys/kernel/debug/dri/0000:03:00.0")]), \
              patch("src.display.get_card_name_from_device", return_value="card1"), \
@@ -429,10 +415,9 @@ class TestConnect:
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
              patch("src.display.run_command", return_value=_ok_run()), \
              patch("src.display.wait_for_output_ready", return_value=(True, "2868x1320")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             assert connect(2868, 1320, 120, disable_physical_monitors=True) is True
-        disable.assert_called_once_with(["HDMI-A-1"])
+        enable.assert_called_once_with("DP-1", 2868, 1320, 120, ["HDMI-A-1"])
         saved = json.loads((tmp_path / "virt_display.state").read_text().split("\n")[4])
         assert saved["HDMI-A-1"]["enabled"] is True
         assert saved["eDP-1"]["enabled"] is False
@@ -448,7 +433,6 @@ class TestConnect:
              patch("src.display.get_connected_displays", return_value=["HDMI-A-1"]), \
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
              patch("src.display.run_command", mock_run), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             assert connect(854, 480, 60, disable_physical_monitors=True) is False
         mock_run.assert_not_called()
@@ -466,7 +450,6 @@ class TestConnect:
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
              patch("src.display.run_command", return_value=_ok_run()), \
              patch("src.display.wait_for_output_ready", return_value=(True, "2868x1320")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             assert connect(2868, 1320, 120) is True
         restart_kb.assert_called_once()
@@ -486,7 +469,6 @@ class TestConnect:
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
              patch("src.display.run_command", return_value=_ok_run()), \
              patch("src.display.wait_for_output_ready", return_value=(True, "2868x1320")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             assert connect(2868, 1320, 120) is True
         lines = (tmp_path / "virt_display.state").read_text().split("\n")
@@ -526,7 +508,6 @@ class TestConnect:
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
              patch("src.display.run_command", return_value=_ok_run()), \
              patch("src.display.wait_for_output_ready", return_value=(True, "1920x1080")), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             assert connect(1920, 1080, 60) is True
         restart_kb.assert_not_called()
@@ -551,7 +532,6 @@ class TestConnect:
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
              patch("src.display.run_command", side_effect=run), \
              patch("src.display.wait_for_output_ready", side_effect=ready), \
-             patch("src.display.clear_kwin_output_config"), \
              patch("src.display.create_edid", return_value=b"\x00" * 256):
             assert connect(1920, 1080, 60) is True
         assert order.index("on") < order.index("hotplug:card1") < order.index("wait")

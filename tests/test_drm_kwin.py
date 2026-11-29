@@ -196,6 +196,60 @@ class TestKscreenDoctorBackend:
         with patch("src.drm.de.kwin.kscreen_doctor", return_value=_cp(rc=1, err="boom")):
             assert kwin.disable_outputs(["HDMI-A-2"]) is False
 
+    @pytest.mark.parametrize("hide_outputs", [[], ["HDMI-A-1"]])
+    def test_enables_saved_disabled_virtual_output(self, hide_outputs):
+        virtual = {
+            "name": "DP-1", "connected": True, "enabled": False, "scale": 1.25,
+            "modes": [{"id": "4", "refreshRate": 59.997, "size": {"width": 2532, "height": 1170}}],
+        }
+        physical = {"name": "HDMI-A-1", "connected": True, "enabled": True}
+        before = [physical, virtual]
+        after = [
+            {**physical, "enabled": not hide_outputs},
+            {**virtual, "enabled": True, "currentModeId": "4"},
+        ]
+        with patch.object(kwin, "_outputs", side_effect=[before, after]), \
+             patch.object(kwin, "kscreen_doctor", return_value=_cp()) as doctor:
+            assert kwin.enable_virtual_output("DP-1", 2532, 1170, 60, hide_outputs) == "2532x1170@60Hz"
+
+        args = ["output.DP-1.enable", "output.DP-1.mode.4", "output.DP-1.scale.1"]
+        if hide_outputs:
+            args += ["output.DP-1.position.0,0", "output.DP-1.priority.1", "output.HDMI-A-1.disable"]
+        doctor.assert_called_once_with(args)
+
+    def test_retries_with_1080p_when_kwin_leaves_the_virtual_output_disabled(self):
+        virtual = {
+            "name": "DP-1", "connected": True, "enabled": False,
+            "modes": [
+                {"id": "4", "refreshRate": 59.997, "size": {"width": 2532, "height": 1170}},
+                {"id": "5", "refreshRate": 60.0, "size": {"width": 1920, "height": 1080}},
+            ],
+        }
+        before = [virtual]
+        after = [{**virtual, "enabled": True, "currentModeId": "5"}]
+        with patch.object(kwin, "_outputs", side_effect=[before, before, after]), \
+             patch.object(kwin, "kscreen_doctor", return_value=_cp()) as doctor:
+            assert kwin.enable_virtual_output("DP-1", 2532, 1170, 60, []) == "1920x1080@60Hz"
+        assert [call.args[0][1] for call in doctor.call_args_list] == [
+            "output.DP-1.mode.4", "output.DP-1.mode.5",
+        ]
+
+    def test_restores_physical_and_disables_virtual_in_same_modeset(self):
+        spec = {"output": "HDMI-A-1", "mode": "3", "position": "0,0", "scale": 1}
+        outputs = [
+            {"name": "HDMI-A-1", "connected": True, "enabled": False},
+            {"name": "DP-1", "connected": True, "enabled": True},
+        ]
+        restored = [{**out, "enabled": not out["enabled"]} for out in outputs]
+        with patch.object(kwin, "_outputs", side_effect=[outputs, restored]), \
+             patch.object(kwin, "kscreen_doctor", return_value=_cp()) as doctor:
+            assert kwin.restore_outputs({"HDMI-A-1": spec}, virtual_port="DP-1")
+        doctor.assert_called_once_with([
+            "output.HDMI-A-1.enable", "output.HDMI-A-1.mode.3",
+            "output.HDMI-A-1.position.0,0", "output.HDMI-A-1.scale.1",
+            "output.DP-1.disable",
+        ])
+
     def test_restore_outputs_builds_full_command(self):
         spec = {"output": "HDMI-A-2", "width": 3440, "height": 1440, "refresh": 99.98,
                 "position": "1920,0", "scale": 1.25, "priority": 1, "rotation": "none"}

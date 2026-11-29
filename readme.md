@@ -124,6 +124,8 @@ The restore state is built from `hyprctl -j monitors`, preserving the live mode,
 
 With `--disable-physical-monitors` on KDE Plasma (Wayland), the daemon does the same through `kscreen-doctor`: physical outputs are disabled via KWin while the virtual display is active and re-enabled with their saved mode, position, scale, rotation and primary/priority on disconnect. `kscreen-doctor` ships with Plasma (`libkscreen`); if it is missing, the daemon falls back to direct DRM CRTC handling.
 
+The daemon explicitly enables the virtual output even if KDE saved it as disabled. With physical monitors set to turn off, KDE enables the virtual output and disables the physical ones in a single display change. If KDE rejects the requested mode, the daemon tries 1920×1080 at 60 Hz.
+
 Outputs that you disabled in KDE stay disabled. For example, with the internal panel turned off in an "external monitor only" profile, the daemon uses the external monitor and leaves the panel off.
 
 While a stream is active, the daemon also:

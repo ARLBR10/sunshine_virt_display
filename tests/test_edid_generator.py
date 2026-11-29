@@ -126,6 +126,10 @@ class TestCreateEdid:
         edid = create_edid()
         assert edid[131] == 0x70
 
+    def test_advertises_a_non_preferred_1080p_fallback(self):
+        edid = create_edid(2532, 1170, 60, enable_hdr=False)
+        assert edid[132:134] == bytes([0x41, 16])
+
     def test_screen_size_nonzero(self):
         edid = create_edid(width=1920, height=1080)
         assert edid[21] > 0

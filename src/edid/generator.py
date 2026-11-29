@@ -145,8 +145,8 @@ def create_edid(
     edid[72:90] = [0x00, 0x00, 0x00, 0xFC, 0x00] + list(name_bytes)
 
     # Display range limits
-    min_v_rate = max(24, refresh_rate - 20)
-    max_v_rate = refresh_rate + 20
+    min_v_rate = max(24, min(refresh_rate - 20, 60))
+    max_v_rate = max(refresh_rate + 20, 60)
     edid[90:108] = [
         0x00, 0x00, 0x00, 0xFD, 0x00,
         min_v_rate, max_v_rate,
@@ -191,6 +191,11 @@ def create_edid(
         edid[offset + 5] = 0x5A  # Max frame-avg: 400 cd/m²
         edid[offset + 6] = 0x32  # Min luminance: 0.05 cd/m²
         offset += 7
+
+    # CTA VIC 16: 1920x1080 at 60 Hz, as a non-preferred fallback if the
+    # compositor or driver rejects the custom detailed timing.
+    edid[offset:offset + 2] = [0x41, 16]
+    offset += 2
 
     # Video Capability Data Block
     edid[offset] = 0xE2

@@ -22,7 +22,6 @@ from src.drm import (
 )
 from src.drm.de import hyprland
 from src.drm.de import kwin
-from src.drm.de.kwin import clear_kwin_output_config
 from src.edid import create_edid, find_best_vic_resolution, get_pixel_clock_info
 
 SCRIPT_DIR = Path(__file__).parent.parent.absolute()
@@ -252,10 +251,7 @@ def connect(
         if previous_displays:
             _ = notify_hotplug(card_name)
 
-    # Step 6: Clear any stale KWin output config, then turn on virtual display
-    print(f"\nStep 6: Preparing virtual display ({empty_port})...")
-    clear_kwin_output_config(empty_port)
-    print(f"  Turning on virtual display ({empty_port})...")
+    print(f"\nStep 6: Connecting virtual connector ({empty_port})...")
     status_path = f"/sys/class/drm/{card_name}-{empty_port}/status"
     cmd = f"sh -c 'echo on > {status_path}'"
     result = run_command(cmd)
@@ -268,12 +264,21 @@ def connect(
     # The sysfs write doesn't emit a hotplug uevent; without one KWin never
     # sees the new output and Step 7 times out.
     _ = notify_hotplug(card_name)
-    print(f"  ✓ Virtual display enabled on {empty_port}")
+    print(f"  ✓ Virtual connector detected by DRM on {empty_port}")
 
     # Step 7: Wait for compositor to assign CRTC naturally, then fall back to forcing.
     # Do not force with direct DRM under Hyprland/KWin; that is the path that can
     # leave physical monitors stuck at 0x0 after disconnect.
     print(f"\nStep 7: Waiting for output to be ready...")
+    applied_mode = f"{width}x{height}@{refresh_rate}Hz"
+    if backend_name == "kwin":
+        applied_mode = kwin.enable_virtual_output(empty_port, width, height, refresh_rate, hide_outputs)
+        if applied_mode is None:
+            print("  ✗ KWin could not enable the virtual display")
+            _ = disconnect()
+            return False
+        print(f"  KWin enabled {empty_port} at {applied_mode}")
+
     ready, mode = wait_for_output_ready(card_name, empty_port, timeout=5.0)
 
     if ready:
@@ -293,9 +298,9 @@ def connect(
             _ = disconnect()
             return False
 
-    if backend is not None and hide_outputs:
+    if backend_name == "hyprland" and hide_outputs:
         print(f"\nStep 8: Hiding physical outputs via {backend_name}...")
-        if backend.disable_outputs(hide_outputs):
+        if hyprland.disable_outputs(hide_outputs):
             print(f"  ✓ Hidden: {', '.join(hide_outputs)}")
         else:
             print("  ✗ Could not hide one or more physical outputs — cleaning up virtual display")
@@ -311,7 +316,7 @@ def connect(
 
     print(f"\n✓ Virtual display successfully connected!")
     print(f"  Port: {card_name}-{empty_port}")
-    print(f"  Resolution: {width}x{height}@{refresh_rate}Hz")
+    print(f"  Resolution: {applied_mode}")
 
     return True
 
@@ -443,7 +448,8 @@ def disconnect() -> bool:
             restore_specs = {o: s for o, s in restore_specs.items() if o not in unplugged}
         if not restore_specs:
             print("  ⚠ No physical outputs left to restore")
-        elif backend.restore_outputs(restore_specs):
+        elif (kwin.restore_outputs(restore_specs, virtual_port=virtual_port)
+              if backend_name == "kwin" else backend.restore_outputs(restore_specs)):
             print(f"  ✓ Restored: {', '.join(restore_specs.keys())}")
         elif backend_name == "kwin" and not kwin.session_alive(kwin_pid):
             # Logged out: there is no compositor left to restore into.  The
@@ -508,10 +514,6 @@ def disconnect() -> bool:
 
     if backend is None:
         _ = release_crtc(card_name, virtual_port)
-    elif backend_name == "kwin":
-        # Give KWin a chance to move windows off the virtual output before
-        # hot-unplugging it. The last enabled output may refuse this request.
-        _ = kwin.disable_outputs([virtual_port])
 
     print(f"\nStep 4: Turning off virtual display ({virtual_port})...")
     status_path = f"/sys/class/drm/{card_name}-{virtual_port}/status"
