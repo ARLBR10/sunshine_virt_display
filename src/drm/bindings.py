@@ -38,10 +38,32 @@ _CONNECTOR_TYPE_NAMES: dict[int, str] = {
     18: "WRITEBACK", 19: "SPI", 20: "USB",
 }
 
+# Sysfs connector names come from the kernel's drm_connector_enum_list
+# (e.g. card1-eDP-1, card0-DVI-D-1). Every connector type must be mapped,
+# otherwise physical displays on that connector can't be restored (issue #25).
 _SYSFS_TO_DRM_TYPE: dict[str, str] = {
+    "Unknown": "Unknown",
+    "VGA": "VGA",
+    "DVI-I": "DVII",
+    "DVI-D": "DVID",
+    "DVI-A": "DVIA",
+    "Composite": "Composite",
+    "SVIDEO": "SVIDEO",
+    "LVDS": "LVDS",
+    "Component": "Component",
+    "DIN": "9PinDIN",
     "DP": "DisplayPort",
     "HDMI-A": "HDMIA",
+    "HDMI-B": "HDMIB",
     "HDMI": "HDMIA",
+    "TV": "TV",
+    "eDP": "eDP",
+    "Virtual": "VIRTUAL",
+    "DSI": "DSI",
+    "DPI": "DPI",
+    "Writeback": "WRITEBACK",
+    "SPI": "SPI",
+    "USB": "USB",
 }
 
 # ---------------------------------------------------------------------------
@@ -280,8 +302,7 @@ def _find_free_crtc(
 ) -> int:
     """
     Find a CRTC that can drive the given connector.
-    Returns a free compatible CRTC id, or 0 if every compatible CRTC is already
-    used by another connector.
+    Returns a free compatible CRTC id, or 0 if none is available.
     """
     r = res.contents
     conn = connector_p.contents
@@ -301,7 +322,7 @@ def _find_free_crtc(
                 libdrm.drmModeFreeEncoder(enc_p)
         libdrm.drmModeFreeConnector(other_p)
 
-    # Try each encoder the connector supports
+    # Try each encoder without taking a CRTC from another output.
     for ei in range(conn.count_encoders):
         enc_p = libdrm.drmModeGetEncoder(fd, conn.encoders[ei])
         if not enc_p:
@@ -316,7 +337,6 @@ def _find_free_crtc(
             crtc_id: int = r.crtcs[ci]
             if crtc_id not in used_crtcs:
                 return crtc_id
-
     return 0
 
 

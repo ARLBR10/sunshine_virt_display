@@ -99,7 +99,7 @@ class TestMain:
             import importlib
             importlib.reload(main)
             main.main()
-        mock_connect.assert_called_once_with(1920, 1080, 120, device=None)
+        mock_connect.assert_called_once_with(1920, 1080, 120, device=None, disable_physical_monitors=False)
 
     def test_connect_with_device(self):
         with patch("sys.argv", ["main.py", "--connect", "--width", "1920", "--height", "1080", "-d", "card1"]), \
@@ -110,7 +110,7 @@ class TestMain:
             import importlib
             importlib.reload(main)
             main.main()
-        mock_connect.assert_called_once_with(1920, 1080, 60, device="card1")
+        mock_connect.assert_called_once_with(1920, 1080, 60, device="card1", disable_physical_monitors=False)
 
     def test_fatal_exception_exits_1(self, capsys):
         with patch("sys.argv", ["main.py", "--connect", "--width", "1920", "--height", "1080"]), \

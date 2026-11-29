@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Virtual Display Manager for Linux
-Manages virtual displays by creating custom EDIDs and toggling virtual display ports
+Manages virtual displays by creating custom EDIDs and toggling display ports
 
 This script must be run with sudo privileges.
 Usage: echo "password" | sudo python3 main.py --connect --width 1920 --height 1080
@@ -51,6 +51,10 @@ Examples:
         _ = parser.add_argument("--width", type=int, help="Display width in pixels")
         _ = parser.add_argument("--height", type=int, help="Display height in pixels")
         _ = parser.add_argument(
+            "--disable-physical-monitors", action="store_true",
+            help="Turn off physical monitors while the virtual display is active",
+        )
+        _ = parser.add_argument(
             "--refresh-rate",
             type=int,
             default=60,
@@ -76,7 +80,10 @@ Examples:
                 )
                 sys.exit(1)
 
-            success = display.connect(args.width, args.height, args.refresh_rate, device=args.device)
+            success = display.connect(
+                args.width, args.height, args.refresh_rate, device=args.device,
+                disable_physical_monitors=args.disable_physical_monitors,
+            )
             sys.exit(0 if success else 1)
 
         elif args.disconnect:
