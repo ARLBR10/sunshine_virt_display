@@ -124,7 +124,7 @@ The restore state is built from `hyprctl -j monitors`, preserving the live mode,
 
 With `--disable-physical-monitors` on KDE Plasma (Wayland), the daemon does the same through `kscreen-doctor`: physical outputs are disabled via KWin while the virtual display is active and re-enabled with their saved mode, position, scale, rotation and primary/priority on disconnect. `kscreen-doctor` ships with Plasma (`libkscreen`); if it is missing, the daemon falls back to direct DRM CRTC handling.
 
-With physical monitors set to turn off, the daemon explicitly asks KDE to enable the virtual output and disable the physical ones in a single display change. If KDE rejects the requested mode, the daemon tries 1920×1080 at 60 Hz. When physical monitors stay on, the daemon waits for the virtual output to become active and then tries an unused CRTC if needed, without reconfiguring physical outputs.
+With physical monitors set to turn off, the daemon asks KDE to enable the virtual output and disable the physical ones in a single display change. When physical monitors stay on, the daemon sends a hotplug event and lets KDE activate the new output; if KDE leaves it disabled, the daemon asks KDE to enable just that output. In either case, if KDE rejects the requested mode during that explicit activation, the daemon tries 1920×1080 at 60 Hz.
 
 Outputs that you disabled in KDE stay disabled. For example, with the internal panel turned off in an "external monitor only" profile, the daemon uses the external monitor and leaves the panel off.
 
@@ -135,6 +135,25 @@ While a stream is active, the daemon also:
 - Skips a monitor that was unplugged during the stream, instead of failing the disconnect and leaving the virtual display switched on.
 
 The daemon only restarts a keyboard that KWin itself started, and it limits restarts so KWin does not stop restarting the keyboard.
+
+#### AMDGPU: virtual display connects and immediately disconnects
+
+If KDE briefly detects the virtual display and then removes it, check for the AMDGPU [RA24 modeset bug](https://gitlab.freedesktop.org/drm/amd/-/work_items/5339):
+
+```bash
+journalctl -k -b -g 'Unsupported screen format RA24'
+```
+
+If that error appears when you launch the stream, create `~/.config/systemd/user/plasma-kwin_wayland.service.d/90-amdgpu-ra24.conf` (create the directory if needed) with the following contents:
+
+```ini
+[Service]
+Environment=KWIN_FORCE_SW_CURSOR=1
+```
+
+Run `systemctl --user daemon-reload`, save your work, then **log out of Plasma and log back in** so KWin starts with the workaround. Restarting Sunshine alone won't apply it.
+
+This workaround was verified with both per-application options. With `--disable-physical-monitors`, the virtual display takes over during the stream and the physical display returns when you quit the app. With physical monitors left on, KDE may mirror the two displays. While the virtual display is connected, open **System Settings → Display Configuration** and turn off mirroring for it if you want an extended desktop. In both cases, quitting the app removed the virtual display and restored the previous layout.
 
 ### Multi-GPU systems
 
@@ -184,7 +203,7 @@ The dev service uses `Restart=no` so crashes surface immediately rather than bei
    - On Hyprland and KDE Plasma, uses compositor-safe monitor commands (`hyprctl` / `kscreen-doctor`) instead of direct DRM CRTC stealing
 6. Enables the virtual display
 7. Waits for the compositor to assign a CRTC, or tries an unused one if it doesn't
-   - With `--disable-physical-monitors` on Hyprland and KDE Plasma, it uses the compositor instead of forcing a direct DRM CRTC assignment
+   - On KDE Plasma, and on Hyprland with `--disable-physical-monitors`, it uses the compositor instead of forcing a direct DRM CRTC assignment
 
 ### On Disconnect
 

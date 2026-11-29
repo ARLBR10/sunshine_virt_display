@@ -180,7 +180,8 @@ def connect(
 
     backend_name = _select_safe_backend()
     backend = _SAFE_BACKENDS[backend_name] if backend_name else None
-    switch_with_kwin = disable_physical_monitors and backend_name == "kwin"
+    use_kwin = backend_name == "kwin"
+    switch_with_kwin = disable_physical_monitors and use_kwin
     restore_specs: dict[str, dict[str, object]] = {}
     previous_displays = connected_displays if disable_physical_monitors else []
     hide_outputs: list[str] = []
@@ -206,7 +207,7 @@ def connect(
         refresh_rate=refresh_rate,
         enable_hdr=True,
         display_name="Virtual Display",
-        include_fallback_mode=switch_with_kwin,
+        include_fallback_mode=use_kwin,
     ))
     edid_override_path = slot_device / empty_port / "edid_override"
     # Save cleanup and restore state before changing any outputs.
@@ -260,28 +261,29 @@ def connect(
         _ = disconnect()
         return False
 
-    # The monitor-switching path needs the compositor to re-probe before
-    # changing its layout. Keep the fork's original startup order for the
-    # additional-display path: let the kernel's connector change settle first.
-    if disable_physical_monitors:
-        _ = notify_hotplug(card_name)
+    # Forcing the connector on does not notify the compositor. Send the
+    # hotplug even when the physical monitors are staying on.
+    _ = notify_hotplug(card_name)
     print(f"  ✓ Virtual connector detected by DRM on {empty_port}")
 
     print(f"\nStep 7: Waiting for output to be ready...")
     applied_mode = f"{width}x{height}@{refresh_rate}Hz"
-    if switch_with_kwin:
-        applied_mode = kwin.enable_virtual_output(empty_port, width, height, refresh_rate, hide_outputs)
-        if applied_mode is None:
+    ready, mode = False, ""
+    if not switch_with_kwin:
+        ready, mode = wait_for_output_ready(card_name, empty_port, timeout=5.0)
+    if use_kwin and not ready:
+        kwin_mode = kwin.enable_virtual_output(empty_port, width, height, refresh_rate, hide_outputs)
+        if kwin_mode is None:
             print("  ✗ KWin could not enable the virtual display")
             _ = disconnect()
             return False
+        applied_mode = kwin_mode
         print(f"  KWin enabled {empty_port} at {applied_mode}")
-
-    ready, mode = wait_for_output_ready(card_name, empty_port, timeout=5.0)
+        ready, mode = wait_for_output_ready(card_name, empty_port, timeout=5.0)
 
     if ready:
         print(f"  ✓ Output ready ({mode})")
-    elif disable_physical_monitors and backend is not None:
+    elif use_kwin or (disable_physical_monitors and backend is not None):
         print("  ✗ Timed out waiting for the compositor to enable the virtual output")
         _ = disconnect()
         return False

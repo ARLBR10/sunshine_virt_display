@@ -381,42 +381,63 @@ class TestConnect:
         lines = (tmp_path / "virt_display.state").read_text().split("\n")
         assert lines[5] == "kwin"
 
-    @pytest.mark.parametrize("needs_free_crtc", [False, True])
-    def test_kwin_additional_display_uses_original_startup_path(self, tmp_path, needs_free_crtc):
-        ready = [(True, "2532x1170")]
-        if needs_free_crtc:
-            ready.insert(0, (False, ""))
+    @pytest.mark.parametrize("activation", ["automatic", "explicit", "rejected"])
+    def test_kwin_additional_display_notifies_and_uses_kwin(self, tmp_path, activation):
+        order = []
+
+        def run(cmd):
+            if "echo on >" in cmd:
+                order.append("on")
+            return _ok_run(cmd)
+
+        def wait(*args, **kwargs):
+            order.append("wait")
+            ready = activation == "automatic" or order.count("wait") == 2
+            return ready, "2532x1170" if ready else ""
+
+        def enable_output(*args):
+            order.append("enable")
+            return None if activation == "rejected" else "2532x1170@60Hz"
+
         with patch("src.display.SCRIPT_DIR", tmp_path), \
              patch("src.display.kwin.available", return_value=True), \
              patch("src.display.kwin.monitor_specs") as specs, \
-             patch("src.display.kwin.enable_virtual_output") as enable, \
+             patch("src.display.kwin.enable_virtual_output", side_effect=enable_output) as enable, \
              patch("src.display.kwin.start_input_mapping") as start_map, \
-             patch("src.display.notify_hotplug", return_value=True) as hotplug, \
+             patch("src.display.notify_hotplug", side_effect=lambda c: order.append(f"hotplug:{c}") or True), \
              patch("src.display.get_pixel_clock_info", return_value=(100.0, 655.35, False)), \
              patch("src.display.get_drm_devices", return_value=[Path("/sys/kernel/debug/dri/0000:03:00.0")]), \
              patch("src.display.get_card_name_from_device", return_value="card1"), \
              patch("src.display.get_connected_displays", return_value=["HDMI-A-1"]), \
              patch("src.display.find_empty_slot", return_value=("DP-1", tmp_path)), \
-             patch("src.display.run_command", return_value=_ok_run()) as run, \
-             patch("src.display.wait_for_output_ready", side_effect=ready), \
+             patch("src.display.run_command", side_effect=run) as command, \
+             patch("src.display.wait_for_output_ready", side_effect=wait), \
              patch("src.display.force_crtc_assignment", return_value=True) as force, \
              patch("src.display.release_crtc") as release, \
              patch("src.display.create_edid", return_value=b"\x00" * 256) as create_edid:
-            assert connect(2532, 1170, 60) is True
-            hotplug.assert_not_called()
-            assert disconnect() is True
+            assert connect(2532, 1170, 60) is (activation != "rejected")
+            if activation != "rejected":
+                assert disconnect() is True
         specs.assert_not_called()
-        enable.assert_not_called()
-        assert create_edid.call_args.kwargs["include_fallback_mode"] is False
-        assert not any("HDMI-A-1/status" in call.args[0] for call in run.call_args_list)
-        start_map.assert_called_once_with("DP-1")
-        if needs_free_crtc:
-            force.assert_called_once_with("card1", "DP-1")
-            release.assert_called_once_with("card1", "DP-1")
+        force.assert_not_called()
+        release.assert_not_called()
+        assert create_edid.call_args.kwargs["include_fallback_mode"] is True
+        assert not any("HDMI-A-1/status" in call.args[0] for call in command.call_args_list)
+        assert order[:3] == ["on", "hotplug:card1", "wait"]
+        if activation == "automatic":
+            enable.assert_not_called()
+            assert order[3:] == ["hotplug:card1"]
         else:
-            force.assert_not_called()
-            release.assert_not_called()
-        hotplug.assert_called_once_with("card1")
+            enable.assert_called_once_with("DP-1", 2532, 1170, 60, [])
+            assert order[3:] == (
+                ["enable", "hotplug:card1"] if activation == "rejected"
+                else ["enable", "wait", "hotplug:card1"]
+            )
+        if activation == "rejected":
+            start_map.assert_not_called()
+            assert not (tmp_path / "virt_display.state").exists()
+        else:
+            start_map.assert_called_once_with("DP-1")
 
     def test_kwin_disabled_connected_output_does_not_abort(self, tmp_path):
         specs = {
